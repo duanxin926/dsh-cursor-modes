@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Cursor 协作模式",
+    "description": "在底部输入框工具栏左侧提供 Cursor 风格的 Ask / Plan / Agent 三态协作模式切换器，并提供 `/ask`、`/agent`、`/plan` 三个斜杠命令与 `cursor_mode` 工具。Ask 模式自动切换为「仅可查看」只读沙盒、注入只读问答提示词并拦截写文件工具；Plan 模式联动 DSH 原生计划模式（支持计划卡片预览与审批退出）；Agent 模式自动恢复「工作区内修改」读写权限与自主执行状态。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "name": "dsh-cursor-modes",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cursor-style Ask / Plan / Agent collaboration modes for DeepSeek Harness: a composer mode selector, /ask, /agent, /plan commands, and read-only enforcement.",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "cursor",
+    "ask-mode",
+    "plan-mode",
+    "agent-mode",
+    "read-only"
+  ],
+  "license": "MIT",
+  "author": "duanxin926",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/duanxin926/dsh-cursor-modes.git"
+  },
+  "homepage": "https://github.com/duanxin926/dsh-cursor-modes#readme",
+  "bugs": {
+    "url": "https://github.com/duanxin926/dsh-cursor-modes/issues"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-commands"
+      ]
+    }
+  }
+}
