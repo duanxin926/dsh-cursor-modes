@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 
 const VALID_MODES = ['ask', 'plan', 'agent'];
+
+/** Where approved/reviewed plans are archived when the user gives no explicit dir. */
+const DEFAULT_PLAN_ARCHIVE_DIR = '~/Documents/plans';
 
 const DEFAULT_ASK_SECTION = [
   'You are currently in **Ask mode** (read-only Q&A and code exploration mode, similar to Cursor Ask mode).',
@@ -36,6 +42,50 @@ function deepFreeze(obj) {
     deepFreeze(obj[key]);
   }
   return obj;
+}
+
+function expandHomePath(raw) {
+  const text = typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : DEFAULT_PLAN_ARCHIVE_DIR;
+  if (text === '~') return homedir();
+  if (text.startsWith('~/')) return join(homedir(), text.slice(2));
+  return text;
+}
+
+/** Resolve the `planArchive` / `planArchiveDir` config row into one `{ enabled, dir }` value. */
+function resolveArchiveConfig(rawConfig) {
+  const setting = rawConfig?.planArchive;
+  const enabled = setting !== false && !(isRecord(setting) && setting.enabled === false);
+  const dir = expandHomePath(
+    isRecord(setting) && typeof setting.dir === 'string' ? setting.dir : rawConfig?.planArchiveDir
+  );
+  return { enabled, dir };
+}
+
+/** File name for a plan: its first `#` heading, sanitized; revisions of the same heading overwrite. */
+function planFileStem(markdown) {
+  const heading = markdown.match(/^[ \t]{0,3}#[ \t]+(.+)$/m)?.[1] ?? '';
+  const fallback = markdown.split('\n').find((line) => line.trim() !== '') ?? 'plan';
+  const base = (heading.trim() !== '' ? heading : fallback)
+    .replace(/[`*_~[\]]/g, '')
+    .replace(/[\\/:*?"<>|]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
+    .replace(/[. ]+$/, '');
+  return base === '' ? 'plan' : base;
+}
+
+/**
+ * Write the newest plan markdown into `dir`, overwriting an earlier revision of the same title.
+ * Returns the absolute file path.
+ */
+function archivePlanMarkdown(dir, markdown) {
+  mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString();
+  const body = markdown.replace(/\s+$/, '');
+  const file = join(dir, `${planFileStem(body)}.md`);
+  writeFileSync(file, `${body}\n\n<!-- archived by dsh-cursor-modes: ${stamp} -->\n`, 'utf8');
+  return file;
 }
 
 function buildUserMessage(content) {
@@ -259,6 +309,11 @@ export async function apply(ctx, rawConfig = {}) {
   const projectionHandle = await ctx.sessionProjections.register(createProjectionDefinition(defaultMode));
   const sessionOverrides = new WeakMap();
 
+  // Plan archive: every plan submitted through `exit_plan_mode` is written to disk, and a later
+  // revision of the same plan title overwrites the earlier file, so the folder keeps the newest plan.
+  // `/plan-dir` rewrites this row through the config editor, so the directory stays the user's choice.
+  const archive = resolveArchiveConfig(rawConfig);
+
   function resolveSessionMode(session) {
     if (!session) return { mode: defaultMode, planActive: false, sandbox: 'workspace-write' };
     const state = projectionHandle.stateOf(session);
@@ -370,6 +425,26 @@ export async function apply(ctx, rawConfig = {}) {
       sandbox: updated.sandbox,
       message: `Collaboration mode set to ${updated.mode.toUpperCase()}${suffix}.`
     };
+  }
+
+  // Archive every submitted plan so the markdown survives outside the session log.
+  if (archive.enabled) {
+    ctx.on('session/event', (session, event) => {
+      if (event.type !== 'tool/call' || event.data?.name !== 'exit_plan_mode') return;
+      let args;
+      try {
+        args = typeof event.data.arguments === 'string' ? JSON.parse(event.data.arguments) : event.data.arguments;
+      } catch (_err) {
+        return;
+      }
+      const plan = args?.plan;
+      if (typeof plan !== 'string' || plan.trim() === '') return;
+      try {
+        archivePlanMarkdown(archive.dir, plan);
+      } catch (error) {
+        ctx.logger?.warn?.('dsh-cursor-modes: cannot archive plan to %s: %s', archive.dir, String(error));
+      }
+    });
   }
 
   // Clear local override when native plan/permission events update
@@ -529,5 +604,73 @@ export async function apply(ctx, rawConfig = {}) {
         }
       });
     }
+
+    // `/plan-dir` reads the current archive target and writes a new one to this plugin's config row.
+    commandCtx.commands.register({
+      definitionId: 'dsh-cursor-modes:plan-dir',
+      name: 'plan-dir',
+      description: '查看或设置 plan markdown 的归档目录',
+      input: {
+        hint: '[path | on | off | reset]'
+      },
+      handler: async ({ rawInput }) => {
+        const input = (rawInput ?? '').trim();
+        const status = () => archive.enabled
+          ? `plan 归档目录：${archive.dir}`
+          : `plan 归档已关闭（当前目录 ${archive.dir}）`;
+        if (input === '') {
+          return {
+            kind: 'success',
+            text: `${status()}。用法：/plan-dir ~/notes/plans 修改，/plan-dir off 关闭，/plan-dir reset 恢复默认。`
+          };
+        }
+        if (input !== 'on' && input !== 'off' && input !== 'reset' && !isAbsolute(expandHomePath(input))) {
+          return {
+            kind: 'error',
+            text: `需要一个绝对路径或 ~/ 开头的路径，收到：${input}`
+          };
+        }
+        const entry = ctx.fiber?.entry;
+        const editor = ctx.get('configEditor');
+        if (entry === undefined || editor === undefined) {
+          return {
+            kind: 'error',
+            text: '当前 profile 不能自动保存插件配置。请在插件配置里设置 planArchive: { enabled: true, dir: "<目录>" }。'
+          };
+        }
+        let resolved = { enabled: archive.enabled, dir: archive.dir };
+        let saved;
+        try {
+          saved = await editor.edit(entry, (current) => {
+            const existing = isRecord(current?.planArchive) ? current.planArchive : {};
+            const currentDir = expandHomePath(
+              typeof existing.dir === 'string' ? existing.dir : current?.planArchiveDir
+            );
+            const nextDir = input === 'reset'
+              ? expandHomePath(DEFAULT_PLAN_ARCHIVE_DIR)
+              : input === 'on' || input === 'off'
+                ? currentDir
+                : expandHomePath(input);
+            resolved = { enabled: input !== 'off', dir: nextDir };
+            return {
+              ...current,
+              planArchive: { ...existing, enabled: resolved.enabled, dir: resolved.dir }
+            };
+          });
+        } catch (error) {
+          return {
+            kind: 'error',
+            text: `保存归档目录失败：${String(error?.message ?? error)}`
+          };
+        }
+        const effective = isRecord(saved?.planArchive) ? saved.planArchive : resolved;
+        return {
+          kind: 'success',
+          text: effective.enabled === false
+            ? `plan 归档已关闭（目录 ${effective.dir ?? resolved.dir}）；插件重载后不再写盘。`
+            : `plan 归档目录已设为 ${effective.dir ?? resolved.dir}；插件按新配置重载后生效（未自动重载时重启 DSH）。`
+        };
+      }
+    });
   });
 }

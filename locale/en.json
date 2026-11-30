@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Cursor collaboration modes",
-    "description": "Adds a Cursor-style collaboration mode selector (Agent, Plan, Ask) to the message composer toolbar (`conversation.input.left`), plus the `/ask`, `/agent`, and `/plan` slash commands and the `cursor_mode` agent tool. Ask mode switches the session sandbox to Read Only, injects Q&A exploration guidance, and blocks file-mutation tools; Plan mode uses native DSH plan mode (`exit_plan_mode` review cards); Agent mode restores Workspace Write execution.",
+    "description": "Adds a Cursor-style collaboration mode selector (Agent, Plan, Ask) to the message composer toolbar (`conversation.input.left`), plus the `/ask`, `/agent`, `/plan`, and `/plan-dir` slash commands and the `cursor_mode` agent tool. Ask mode switches the session sandbox to Read Only, injects Q&A exploration guidance, and blocks file-mutation tools; Plan mode uses native DSH plan mode (`exit_plan_mode` review cards) and mirrors every submitted plan to a Markdown file under `~/Documents/plans` (path configurable with `/plan-dir` or the `planArchive` config row); Agent mode restores Workspace Write execution.",
     "detail": "docs/DETAIL.md"
   }
 }
